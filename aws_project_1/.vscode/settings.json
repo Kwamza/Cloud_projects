@@ -1,0 +1,8 @@
+{
+  "[terraform]": {
+    "editor.formatOnSave": true,
+    "editor.defaultFormatter": "hashicorp.terraform"
+  },
+  "terraform.languageServer.enable": true,
+  "editor.tabSize": 2
+}
