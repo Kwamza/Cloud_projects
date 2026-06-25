@@ -89,7 +89,7 @@ resource "aws_security_group" "alb" {
     from_port   = 80
     to_port     = 80
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"] # open to the world
+    cidr_blocks = ["0.0.0.0/0"]
   }
 
   egress {
@@ -108,7 +108,7 @@ resource "aws_security_group" "ec2" {
     from_port       = 3000
     to_port         = 3000
     protocol        = "tcp"
-    security_groups = [aws_security_group.alb.id] # only from the ALB
+    security_groups = [aws_security_group.alb.id]
   }
 
   egress {
@@ -138,17 +138,56 @@ resource "aws_instance" "app" {
   vpc_security_group_ids = [aws_security_group.ec2.id]
   iam_instance_profile   = aws_iam_instance_profile.ec2_ssm.name
 
-  # Startup script: installs Node.js and runs a basic server
   user_data = <<-EOF
     #!/bin/bash
     yum install -y nodejs
+    npm install -g aws-sdk
+
+    INSTANCE_ID=$(curl -s http://169.254.169.254/latest/meta-data/instance-id)
+    REGION=$(curl -s http://169.254.169.254/latest/meta-data/placement/region)
+    BUCKET="${aws_s3_bucket.app_logs.id}"
+
     cat > /app.js << 'JS'
     const http = require('http');
-    http.createServer((req, res) => {
-      res.end('Hello from instance ' + require('os').hostname());
+    const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+    const os = require('os');
+
+    const INSTANCE_ID = process.env.INSTANCE_ID;
+    const REGION      = process.env.REGION;
+    const BUCKET      = process.env.BUCKET;
+    const s3          = new S3Client({ region: REGION });
+
+    async function logToS3(entry) {
+      const timestamp = new Date().toISOString();
+      const key       = `logs/$${INSTANCE_ID}/$${timestamp}.json`;
+
+      await s3.send(new PutObjectCommand({
+        Bucket: BUCKET,
+        Key:    key,
+        Body:   JSON.stringify(entry),
+        ContentType: 'application/json'
+      }));
+    }
+
+    http.createServer(async (req, res) => {
+      const entry = {
+        timestamp:  new Date().toISOString(),
+        instance:   INSTANCE_ID,
+        hostname:   os.hostname(),
+        method:     req.method,
+        url:        req.url,
+        userAgent:  req.headers['user-agent'] || 'unknown'
+      };
+
+      logToS3(entry).catch(err => console.error('S3 log error:', err));
+
+      res.end(`Hello from instance $${os.hostname()}`);
     }).listen(3000);
+
+    console.log('Server running on port 3000, logging to S3 bucket: ' + BUCKET);
     JS
-    node /app.js &
+
+    INSTANCE_ID=$INSTANCE_ID REGION=$REGION BUCKET=$BUCKET node /app.js &
   EOF
 
   tags = { Name = "${var.app_name}-instance-${count.index + 1}" }
@@ -217,7 +256,7 @@ resource "aws_iam_instance_profile" "ec2_ssm" {
   role = aws_iam_role.ec2_ssm.name
 }
 
-# ---- NAT Gateway (lets private subnet reach the internet outbound) ----
+# ---- NAT Gateway ----
 resource "aws_eip" "nat" {
   domain = "vpc"
   tags   = { Name = "${var.app_name}-nat-eip" }
@@ -225,7 +264,7 @@ resource "aws_eip" "nat" {
 
 resource "aws_nat_gateway" "main" {
   allocation_id = aws_eip.nat.id
-  subnet_id     = aws_subnet.public.id # NAT lives in a public subnet
+  subnet_id     = aws_subnet.public.id
   tags          = { Name = "${var.app_name}-nat" }
 
   depends_on = [aws_internet_gateway.igw]
