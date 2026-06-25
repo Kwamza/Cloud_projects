@@ -126,7 +126,12 @@ data "aws_ami" "amazon_linux" {
 
   filter {
     name   = "name"
-    values = ["al2023-ami-*-x86_64"]
+    values = ["al2023-ami-2023*x86_64"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
   }
 }
 
@@ -138,56 +143,64 @@ resource "aws_instance" "app" {
   vpc_security_group_ids = [aws_security_group.ec2.id]
   iam_instance_profile   = aws_iam_instance_profile.ec2_ssm.name
 
+  user_data_replace_on_change = true
+
   user_data = <<-EOF
     #!/bin/bash
-    yum install -y nodejs
-    npm install -g aws-sdk
+    systemctl enable amazon-ssm-agent
+    systemctl start amazon-ssm-agent
 
-    INSTANCE_ID=$(curl -s http://169.254.169.254/latest/meta-data/instance-id)
-    REGION=$(curl -s http://169.254.169.254/latest/meta-data/placement/region)
+    yum install -y nodejs
+
+    # IMDSv2 Token Acquisition
+    TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
+    
+    # Query Metadata using Token
+    INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+    REGION=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/region)
     BUCKET="${aws_s3_bucket.app_logs.id}"
 
-    cat > /app.js << 'JS'
+    # Export variables explicitly so they are accessible to child processes (Node.js)
+    export INSTANCE_ID REGION BUCKET
+
+    node -e "
     const http = require('http');
-    const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+    const { execSync } = require('child_process');
     const os = require('os');
 
     const INSTANCE_ID = process.env.INSTANCE_ID;
-    const REGION      = process.env.REGION;
-    const BUCKET      = process.env.BUCKET;
-    const s3          = new S3Client({ region: REGION });
+    const REGION = process.env.REGION;
+    const BUCKET = process.env.BUCKET;
 
-    async function logToS3(entry) {
-      const timestamp = new Date().toISOString();
-      const key       = `logs/$${INSTANCE_ID}/$${timestamp}.json`;
-
-      await s3.send(new PutObjectCommand({
-        Bucket: BUCKET,
-        Key:    key,
-        Body:   JSON.stringify(entry),
-        ContentType: 'application/json'
-      }));
+    function logToS3(entry) {
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const key = 'logs/' + INSTANCE_ID + '/' + timestamp + '.json';
+      const body = JSON.stringify(entry);
+      const tmpFile = '/tmp/log-' + timestamp + '.json';
+      require('fs').writeFileSync(tmpFile, body);
+      try {
+        execSync('aws s3 cp ' + tmpFile + ' s3://' + BUCKET + '/' + key + ' --region ' + REGION, { timeout: 5000 });
+      } catch(e) {
+        console.error('S3 log error:', e.message);
+      } finally {
+        try { require('fs').unlinkSync(tmpFile); } catch(_) {}
+      }
     }
 
-    http.createServer(async (req, res) => {
+    http.createServer((req, res) => {
       const entry = {
-        timestamp:  new Date().toISOString(),
-        instance:   INSTANCE_ID,
-        hostname:   os.hostname(),
-        method:     req.method,
-        url:        req.url,
-        userAgent:  req.headers['user-agent'] || 'unknown'
+        timestamp: new Date().toISOString(),
+        instance: INSTANCE_ID,
+        hostname: os.hostname(),
+        method: req.method,
+        url: req.url,
+        userAgent: req.headers['user-agent'] || 'unknown'
       };
-
-      logToS3(entry).catch(err => console.error('S3 log error:', err));
-
-      res.end(`Hello from instance $${os.hostname()}`);
+      setImmediate(() => logToS3(entry));
+      res.end('Hello from instance ' + os.hostname());
     }).listen(3000);
-
-    console.log('Server running on port 3000, logging to S3 bucket: ' + BUCKET);
-    JS
-
-    INSTANCE_ID=$INSTANCE_ID REGION=$REGION BUCKET=$BUCKET node /app.js &
+    console.log('Running: instance=' + INSTANCE_ID + ' bucket=' + BUCKET);
+    " &
   EOF
 
   tags = { Name = "${var.app_name}-instance-${count.index + 1}" }
