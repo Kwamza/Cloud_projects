@@ -7,6 +7,11 @@ data "aws_subnets" "default" {
         name   = "vpc-id"
         values = [data.aws_vpc.default.id]
     }
+
+    filter {
+        name  = "availability-zone"
+        values = ["us-east-1a"]
+    }
 }
 
 #Pin to ONE subnet so we know the instance's AZ(For EBS to watch)
