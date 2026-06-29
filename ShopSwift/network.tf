@@ -19,6 +19,21 @@ data "aws_subnet" "selected" {
     id = element(tolist(data.aws_subnets.default.ids), 0)
 }
 
+data "aws_subnets" "default_b" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.default.id]
+  }
+  filter {
+    name   = "availability-zone"
+    values = ["us-east-1b"]
+  }
+}
+
+data "aws_subnet" "selected_b" {
+  id = element(tolist(data.aws_subnets.default_b.ids), 0)
+}
+
 resource "aws_security_group" "app" {
     name        = "shopswift-app-sg"
     description = "Shopswift app - outbound only, for SSM"
