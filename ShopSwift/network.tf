@@ -1,0 +1,31 @@
+data "aws_vpc" "default" {
+    default = true
+}
+
+data "aws_subnets" "default" {
+    filter {
+        name   = "vpc-id"
+        values = [data.aws_vpc.default.id]
+    }
+}
+
+#Pin to ONE subnet so we know the instance's AZ(For EBS to watch)
+data "aws_subnet" "selected" {
+    id = element(tolist(data.aws_subnets.default.ids), 0)
+}
+
+resource "aws_security_group" "app" {
+    name        = "shopswift-app-sg"
+    description = "Shopswift app - outbound only, for SSM"
+    vpc_id      = data.aws_vpc.default.id
+
+    egress {
+        description = "All outbound (SSM talks to AWS over HTTPS)"
+        from_port   = 0
+        to_port     = 0
+        protocol    = "-1"
+        cidr_blocks = ["0.0.0.0/0"]
+    }
+
+    tags = { Project = "Shopswift"}
+}
