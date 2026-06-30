@@ -1,0 +1,7 @@
+{
+  "user_id":   {"S": "1001"},
+  "items":     {"L": [
+    {"M": {"sku": {"S": "tshirt-blue"}, "size": {"S": "M"}, "qty": {"N": "2"}}}
+  ]},
+  "expires_at":{"N": "1767225600"}
+}

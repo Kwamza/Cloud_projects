@@ -25,3 +25,16 @@ output "efs_id" {
 output "app_b_instance_id" {
   value = aws_instance.app_b.id
 }
+
+output "carts_table_name" {
+  value = aws_dynamodb_table.carts.name
+}
+
+output "orders_db_endpoint" {
+  value = aws_db_instance.orders.endpoint
+}
+
+output "orders_db_secret_arn" {
+  description = "Secrets Manager ARN holding the master password"
+  value       = aws_db_instance.orders.master_user_secret[0].secret_arn
+}

@@ -1,0 +1,7 @@
+{
+  "user_id":    {"S": "1002"},
+  "items":      {"L": [
+    {"M": {"sku": {"S": "coffee-mug"}, "qty": {"N": "1"}}}
+  ]},
+  "promo_code": {"S": "WINTER10"}
+}
